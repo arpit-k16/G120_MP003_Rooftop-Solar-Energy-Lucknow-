@@ -22,3 +22,10 @@ __pycache__/
 
 # macOS Finder files
 .DS_Store
+
+# Local-only files: hand-off bundles, archives, placeholders
+Claude outputs/
+Stage*_All_Members*/
+Stage*_All_Members*.zip
+data/raw.zip
+.gitkeep
