@@ -66,3 +66,14 @@ model:
     - name: gradient_boosting
       type: gradient_boosting
       params: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
+
+# Stage 4: drift monitoring and retraining (src/solar_ml/monitoring.py)
+monitoring:
+  psi_bins: 10                 # PSI bins, cut at the deciles of cleaned train.csv
+  later_fit_fraction: 0.7      # v2 trains on cleaned train + the first 70% of later.csv (by date)
+  min_improvement: 0.15        # promote v2 only if its MAE is at least 15% lower than v1's
+  report: reports/monitoring.json
+
+# Final prediction (src/solar_ml/predict.py)
+predictions:
+  output: predictions/holdout_predictions.csv
