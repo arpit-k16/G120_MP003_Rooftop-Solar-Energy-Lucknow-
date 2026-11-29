@@ -1,0 +1,37 @@
+{
+  "psi": {
+    "panel_area_m2": 0.0273,
+    "sunshine_hours": 0.1506,
+    "temp_c": 0.0501,
+    "dust_days": 0.0284,
+    "panel_age_yr": 3.8367,
+    "cloud_cover_pct": 0.0551
+  },
+  "most_drifted_feature": "panel_age_yr",
+  "mae_by_group": {
+    "Industrial": 5.1351,
+    "New Colony": 2.9464,
+    "Old City": 3.2074
+  },
+  "worst_served_group": "Industrial",
+  "mae_v1_on_check": 4.3356,
+  "mae_v2_on_check": 3.8629,
+  "improvement": 0.109,
+  "decision": "keep",
+  "v2_setting": {
+    "name": "ridge_a1",
+    "type": "ridge",
+    "params": {
+      "alpha": 1.0
+    }
+  },
+  "rows": {
+    "clean_train": 1000,
+    "later_fit": 210,
+    "later_check": 90,
+    "check_from": "2026-08-14",
+    "check_to": "2026-08-31"
+  },
+  "v2_run_id": "f69f830d5e864120af786e48feb71ca7",
+  "v2_version": 2
+}

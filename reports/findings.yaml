@@ -45,18 +45,18 @@ tracking:
 
 monitoring:
   psi:                     # cleaned train.csv vs later.csv, 10 bins
-    panel_area_m2: null
-    sunshine_hours: null
-    temp_c: null
-    dust_days: null
-    panel_age_yr: null
-    cloud_cover_pct: null
-  most_drifted_feature: null
+    panel_area_m2: 0.0273
+    sunshine_hours: 0.1506
+    temp_c: 0.0501
+    dust_days: 0.0284
+    panel_age_yr: 3.8367
+    cloud_cover_pct: 0.0551
+  most_drifted_feature: "panel_age_yr"
   mae_by_group:            # v1 on later.csv, per value of area
-    'Old City': null
-    'New Colony': null
-    'Industrial': null
-  worst_served_group: null
-  mae_v1_on_check: null    # v1 on the last 30% of later.csv (by date)
-  mae_v2_on_check: null    # v2 on the same rows
-  decision: null           # promote or keep
+    'Old City': 3.2074
+    'New Colony': 2.9464
+    'Industrial': 5.1351
+  worst_served_group: "Industrial"
+  mae_v1_on_check: 4.3356    # v1 on the last 30% of later.csv (by date)
+  mae_v2_on_check: 3.8629    # v2 on the same rows
+  decision: "keep"           # promote or keep
