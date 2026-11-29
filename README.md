@@ -7,23 +7,54 @@ rooftop solar panels for the **Lucknow Rooftop Solar Cooperative**, so that
 members can schedule heavy loads for sunny hours and spot under-performing
 panels.
 
+[![CI](https://github.com/arpit-k16/G120_MP003_Rooftop-Solar-Energy-Lucknow-/actions/workflows/ci.yml/badge.svg)](https://github.com/arpit-k16/G120_MP003_Rooftop-Solar-Energy-Lucknow-/actions/workflows/ci.yml)
+[![Live API](https://img.shields.io/badge/live%20API-Render-46E3B7)](https://mp003-api.onrender.com/docs)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![pandas](https://img.shields.io/badge/pandas-2.2.3-150458)
 ![DVC](https://img.shields.io/badge/data-DVC-945DD6)
-![pytest](https://img.shields.io/badge/tests-pytest-0A9EDC)
+![pytest](https://img.shields.io/badge/tests-35%20passing-0A9EDC)
 ![MLflow](https://img.shields.io/badge/tracking-MLflow-0194E2)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![Docker](https://img.shields.io/badge/container-Docker-2496ED)
 ![Kubernetes](https://img.shields.io/badge/deploy-Kubernetes-326CE5)
 ![Stage](https://img.shields.io/badge/stage%204-complete-brightgreen)
 
+## Results at a glance
+
+| Question | Answer |
+| --- | --- |
+| Data problems found in `train.csv` | **5 of 7**: unit mix-up, sentinel 999, 32 duplicates, 13 target typos, spelling variants (no leak, no stuck sensor) |
+| Rows after cleaning | 1,032 → **1,000** |
+| Best model | **Ridge regression (alpha 1.0)**, cross-validated MAE **1.42 kWh**, validation MAE **1.56 kWh** |
+| Registered model | `mp003-solar-energy` **version 1 = `@champion`**, version 2 = retrained (not promoted) |
+| Most drifted feature (PSI) | **`panel_age_yr`**, PSI 3.84 (panels in `later.csv` are about twice as old) |
+| Worst-served area | **Industrial**, v1 MAE 5.14 kWh on `later.csv` |
+| v1 vs v2 on the last 30% of `later.csv` | 4.336 vs 3.863 kWh: **10.9%** better, rule needs 15% → **keep v1** |
+| Holdout predictions | **250 / 250** rows in `predictions/holdout_predictions.csv` |
+| Tests | **35 passing** on every push (GitHub Actions) |
+
+## Live demo
+
+The service is deployed from this repository's `Dockerfile` on Render's free plan:
+
+| | |
+| --- | --- |
+| Interactive API docs | **https://mp003-api.onrender.com/docs** |
+| Health check | https://mp003-api.onrender.com/health → `{"status":"ok","model_loaded":true}` |
+
+Open `/docs` → **POST /predict** → **Try it out** → **Execute**. The free instance
+sleeps after 15 minutes idle; the first request then takes about 50 seconds.
+The bare URL has no page and answers `{"detail":"Not Found"}`, which is expected.
+
 ---
 
 ## Contents
 
+- [Results at a glance](#results-at-a-glance)
+- [Live demo](#live-demo)
 - [Overview](#overview)
 - [Team](#team)
-<!-- - [Project status](#project-status) -->
+- [Project status](#project-status)
 - [Pipeline](#pipeline)
 - [Repository structure](#repository-structure)
 - [Dataset](#dataset)
@@ -35,6 +66,8 @@ panels.
 - [Testing](#testing)
 - [Prediction service](#prediction-service)
 - [Monitoring, retraining and final prediction](#monitoring-retraining-and-final-prediction)
+- [Reproduce everything](#reproduce-everything)
+- [Known limitations](#known-limitations)
 - [Contributing](#contributing)
 
 ---
@@ -59,21 +92,19 @@ Full problem statement: [`PROBLEM.md`](PROBLEM.md). Course rules and marking:
 | --- | --- | --- | --- |
 | S24CSEU1793 | Arpit Kumar | Data lead | DVC, data checks, cleaning, data findings — [details](ARPITKUMAR_OWNED_FILES.md) |
 | S24CSEU2215 | Rahul Nagilla | Model lead | Training, MLflow, champion model, holdout predictions — [details](Rahul_Nagilla_OWNED_FILES.md) |
-| S24CSEU1783 | Alya Bathla | Service lead | FastAPI service, tests, Docker — [details](ALYA_OWNED_FILES.md) |
+| S24CSEU1783 | Alya Bathla | Service lead | FastAPI service, API/model/monitoring tests, Docker — [details](ALYA_OWNED_FILES.md) |
 | S24CSEU1771 | Aman Bansal | Ops lead | CI, Kubernetes, logging, drift monitoring, retraining — [details](Aman_Bansal_OWNED_FILES.md) |
 
 Hand-off order between roles: [`TEAM_OWNERSHIP.md`](TEAM_OWNERSHIP.md).
 
-<!--
 ## Project status
 
 | Stage | Scope | Owner | Status |
 | --- | --- | --- | --- |
-| 1 | Repository, DVC, seven data-quality checks, data part of `findings.yaml` | Arpit | ✅ Complete |
-| 2 | Training with MLflow tracking, 3+ runs, registered `@champion` model | Rahul | ⏳ In progress |
-| 3 | FastAPI service, Dockerfile, GitHub Actions CI, Kubernetes manifests, JSON logging | Alya, Aman | ⏳ In progress |
-| 4 | PSI drift, per-group MAE, retrain v2, promotion decision, holdout predictions | Aman, Rahul | 🔜 Planned |
--->
+| 1 | Repository, DVC, seven data-quality checks, cleaning, data part of `findings.yaml` | Arpit | ✅ Complete |
+| 2 | Model pipeline, MLflow tracking (6 runs), registered `@champion` model | Rahul | ✅ Complete |
+| 3 | FastAPI service, Dockerfile, GitHub Actions CI, Kubernetes manifests, JSON logging | Alya, Aman | ✅ Complete |
+| 4 | PSI drift, MAE per area, retrain v2, promotion decision, holdout predictions | Aman, Rahul | ✅ Complete |
 
 ## Pipeline
 
@@ -84,13 +115,17 @@ flowchart LR
     A --> D[cleaning.py]
     B --> D
     D --> E[train_clean.csv<br/>1,000 rows]
-    E --> F[Training + MLflow<br/>Stage 2]
-    F --> G[models/model.joblib<br/>@champion]
-    G --> H[FastAPI /predict<br/>Stage 3]
-    H --> I[Docker + Kubernetes<br/>Stage 3]
-    J[later.csv] --> K[PSI drift + retrain v2<br/>Stage 4]
-    G --> K
-    K --> L[holdout_predictions.csv]
+    E --> F[train.py<br/>5 candidates + MLflow]
+    F --> G[v1 @champion<br/>models/model.joblib]
+    G --> H[FastAPI /predict<br/>app/main.py]
+    H --> I[Docker image<br/>mp003-api:1.0]
+    I --> K8[Kubernetes<br/>3 replicas]
+    I --> R[Render<br/>live demo]
+    J[later.csv] --> M[monitoring.py<br/>PSI, MAE by area, v2]
+    G --> M
+    M --> C
+    G --> P[predict.py]
+    P --> L[holdout_predictions.csv]
 ```
 
 ## Repository structure
@@ -175,7 +210,7 @@ Excel — it changes the hash.
 
 ### Prerequisites
 
-- Python 3.12 (3.10+ works for the data code)
+- **Python 3.12** (`pandas==2.2.3` has no wheels for 3.13/3.14; Docker and CI also use 3.12)
 - Git, and DVC for checking the data files
 
 ### Setup
@@ -183,7 +218,7 @@ Excel — it changes the hash.
 ```bash
 git clone https://github.com/arpit-k16/G120_MP003_Rooftop-Solar-Energy-Lucknow-.git
 cd G120_MP003_Rooftop-Solar-Energy-Lucknow-
-python -m venv .venv
+python3.12 -m venv .venv            # Windows: py -3.12 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
@@ -290,7 +325,6 @@ All settings live in [`params.yaml`](params.yaml) and are read with
 | `reports` | Output paths for the data-check results and findings |
 | `mlflow` | Tracking URI, experiment, registered model name, champion alias |
 | `model` | Validation split, CV folds, seed, and the candidate settings |
-
 | `monitoring` | PSI bins, the 70% split of `later.csv`, the 15% promotion threshold |
 | `predictions` | Output path of the holdout predictions |
 
@@ -299,6 +333,14 @@ All settings live in [`params.yaml`](params.yaml) and are read with
 ```bash
 pytest -q
 ```
+
+| File | Tests | Covers |
+| --- | ---: | --- |
+| `tests/test_data_checks.py` | 6 | all seven detectors (including the two absent problems) and cleaning |
+| `tests/test_model.py` | 10 | MAE, the pipeline for each model type, unseen categories, candidate selection, joblib round trip, findings filling |
+| `tests/test_api.py` | 8 | `/health`, `/predict`, both client rules at their edges, missing/extra/wrong-type fields, one JSON log line, 503 without a model |
+| `tests/test_monitoring.py` | 11 | PSI, the date split, the promotion rule at 15%, filling `findings.yaml`, holdout predictions never negative |
+| **Total** | **35** | |
 
 The suite builds small synthetic datasets inside each test, so it runs without
 the CSVs (as CI requires). It covers all seven detectors, including the two
@@ -315,7 +357,7 @@ on every push.
 | Endpoint | Returns |
 | --- | --- |
 | `GET /health` | `{"status": "ok", "model_loaded": true}` |
-| `POST /predict` | `{"prediction": 27.365, "unit": "kWh"}` |
+| `POST /predict` | `{"prediction": 34.739, "unit": "kWh"}` (for the example body below) |
 
 The request body must have exactly these eight fields: `panel_area_m2`,
 `sunshine_hours`, `temp_c`, `dust_days`, `panel_age_yr`, `cloud_cover_pct`,
@@ -343,7 +385,7 @@ stdout (never to a file), with the prediction, latency and non-personal panel
 details:
 
 ```json
-{"timestamp": "2026-11-26T16:04:45.132+00:00", "level": "INFO", "logger": "mp003-api", "message": "prediction", "event": "prediction", "prediction_kwh": 27.365, "latency_ms": 5.72, "roof_type": "flat", "area": "Old City", "panel_area_m2": 34.5, "panel_age_yr": 6.5}
+{"timestamp": "2026-11-26T16:04:45.132+00:00", "level": "INFO", "logger": "mp003-api", "message": "prediction", "event": "prediction", "prediction_kwh": 34.739, "latency_ms": 3.2, "roof_type": "flat", "area": "Old City", "panel_area_m2": 34.5, "panel_age_yr": 6.5}
 ```
 
 ### Docker
@@ -435,6 +477,38 @@ registered as **version 2**, and `@champion` stays on version 1.
 writes `predictions/holdout_predictions.csv` with exactly `record_id,prediction`.
 Predictions are floored at 0 kWh: energy cannot be negative (`later.csv`'s lowest
 target is 0), and the linear model dips below 0 for two very old, cloudy panels.
+
+## Reproduce everything
+
+With the venv active, `PYTHONPATH=src` set, and `train.csv` / `later.csv` in `data/raw/`:
+
+| Step | Command | Output |
+| --- | --- | --- |
+| 1 | `pytest -q` | 35 passed |
+| 2 | `python -m solar_ml.data_checks` | the seven results → `reports/data_checks.json` |
+| 3 | `python -m solar_ml.cleaning` | 1,032 → 1,000 rows → `data/processed/train_clean.csv` |
+| 4 | `python -m solar_ml.train` | 6 MLflow runs, v1 registered as `@champion`, `models/model.joblib` (run once) |
+| 5 | `python -m solar_ml.evaluate` | MAE overall and per area |
+| 6 | `python -m solar_ml.monitoring` | PSI, MAE per area, v2, decision (run once; `--no-mlflow` only prints) |
+| 7 | `python -m solar_ml.predict` | 250 rows → `predictions/holdout_predictions.csv` |
+| 8 | `uvicorn app.main:app --port 8000` | API at http://localhost:8000/docs |
+| 9 | `mlflow ui --backend-store-uri sqlite:///mlflow.db` | runs and registry at http://127.0.0.1:5000 |
+
+Steps 4 and 6 refuse to run twice, so the registry keeps exactly version 1
+(v1) and version 2 (v2).
+
+## Known limitations
+
+- **Old panels are extrapolated.** Training panels are 0–15 years old; `later.csv`
+  and the holdout reach 22.7 years. A linear model's error grows there, which is
+  why Industrial (most old panels) is served worst. A non-linear model or more
+  recent training data would help.
+- **The API does not floor predictions at 0.** `predict.py` does, but `/predict`
+  can return a small negative kWh for very old, very cloudy panels.
+- **No DVC remote.** The `.dvc` files prove the data's identity; the CSVs
+  themselves are shared from the course zip.
+- **MLflow model files stay local.** `mlflow.db` (runs, metrics, registry) is
+  committed, but `mlruns/` is not, so the API loads `models/model.joblib`.
 
 ## Contributing
 
