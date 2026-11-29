@@ -15,7 +15,7 @@ panels.
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![Docker](https://img.shields.io/badge/container-Docker-2496ED)
 ![Kubernetes](https://img.shields.io/badge/deploy-Kubernetes-326CE5)
-![Stage](https://img.shields.io/badge/stage%203-complete-brightgreen)
+![Stage](https://img.shields.io/badge/stage%204-complete-brightgreen)
 
 ---
 
@@ -34,7 +34,7 @@ panels.
 - [Configuration](#configuration)
 - [Testing](#testing)
 - [Prediction service](#prediction-service)
-- [Monitoring and retraining plan](#monitoring-and-retraining-plan)
+- [Monitoring, retraining and final prediction](#monitoring-retraining-and-final-prediction)
 - [Contributing](#contributing)
 
 ---
@@ -120,7 +120,9 @@ flowchart LR
 │       ├── model.py              # preprocessing + regressor pipeline
 │       ├── train.py              # MLflow runs, registers v1 as @champion
 │       ├── evaluate.py           # MAE, MAE per area, model loading
-│       └── logging_utils.py      # one JSON log line per record, to stdout
+│       ├── logging_utils.py      # one JSON log line per record, to stdout
+│       ├── monitoring.py         # PSI drift, MAE per area, v2 retrain, promotion rule
+│       └── predict.py            # @champion -> holdout_predictions.csv
 ├── app/
 │   ├── __init__.py
 │   └── main.py                   # FastAPI: GET /health, POST /predict
@@ -128,7 +130,8 @@ flowchart LR
 │   ├── conftest.py
 │   ├── test_data_checks.py       # data checks and cleaning
 │   ├── test_model.py             # pipeline, MAE and training logic
-│   └── test_api.py               # TestClient: endpoints, client rules, logs
+│   ├── test_api.py               # TestClient: endpoints, client rules, logs
+│   └── test_monitoring.py        # PSI, date split, promotion rule, predictions
 ├── Dockerfile                    # python:3.12-slim image mp003-api:1.0
 ├── .dockerignore
 ├── k8s/
@@ -137,15 +140,15 @@ flowchart LR
 ├── mlflow.db                     # MLflow tracking + model registry (SQLite)
 ├── models/
 │   └── model.joblib              # the @champion pipeline the API loads
+├── predictions/
+│   └── holdout_predictions.csv   # record_id,prediction for all 250 holdout rows
 ├── .github/workflows/ci.yml      # runs pytest on every push
 └── reports/
     ├── data_checks.json          # raw output of data_checks.py
     ├── train_summary.json        # every candidate's scores and the chosen one
+    ├── monitoring.json           # Stage 4 numbers and the promotion decision
     └── findings.yaml             # the form read by the marking tool
 ```
-
-Still to come in Stage 4: `src/solar_ml/monitoring.py` and
-`predictions/holdout_predictions.csv`.
 
 ## Dataset
 
@@ -288,7 +291,8 @@ All settings live in [`params.yaml`](params.yaml) and are read with
 | `mlflow` | Tracking URI, experiment, registered model name, champion alias |
 | `model` | Validation split, CV folds, seed, and the candidate settings |
 
-Stage 4 adds a monitoring section to the same file.
+| `monitoring` | PSI bins, the 70% split of `later.csv`, the 15% promotion threshold |
+| `predictions` | Output path of the holdout predictions |
 
 ## Testing
 
@@ -374,15 +378,63 @@ kubectl port-forward svc/mp003-svc 8080:80
 `.github/workflows/ci.yml` runs on every push: Python 3.12, `pip install -r
 requirements.txt`, `pytest`.
 
-## Monitoring and retraining plan
+## Monitoring, retraining and final prediction
 
-To be implemented in Stage 4:
+```bash
+python -m solar_ml.monitoring   # PSI, MAE per area, v2 retrain, promotion rule (run once)
+python -m solar_ml.predict      # @champion -> predictions/holdout_predictions.csv
+```
 
-1. PSI (10 bins) for every numeric column, cleaned `train.csv` vs `later.csv`.
-2. v1's MAE on `later.csv` for each `area`.
-3. Retrain v2 on cleaned train + the first 70% of `later.csv` (by date); compare on the last 30%.
-4. Promote v2 to `@champion` only if its MAE is at least 15% lower than v1's.
-5. Predict `holdout_features.csv` with the champion → `predictions/holdout_predictions.csv`.
+Two months after v1 went live, `later.csv` (July–August, 300 rows) arrived.
+`monitoring.py` compares it with cleaned `train.csv` and writes the results to
+`reports/findings.yaml` and `reports/monitoring.json`.
+
+**1. Drift (PSI, 10 bins cut at the deciles of cleaned train.csv)**
+
+| Column | PSI | |
+| --- | ---: | --- |
+| **`panel_age_yr`** | **3.837** | **major shift: mean age 7.8 → 15.3 years** |
+| `sunshine_hours` | 0.151 | moderate |
+| `cloud_cover_pct` | 0.055 | stable |
+| `temp_c` | 0.050 | stable |
+| `dust_days` | 0.028 | stable |
+| `panel_area_m2` | 0.027 | stable |
+
+Most drifted feature: **`panel_age_yr`**. The cooperative's panels in the new
+data are much older than anything v1 was trained on.
+
+**2. v1 on later.csv, per area**
+
+| Area | MAE (kWh) |
+| --- | ---: |
+| **Industrial** | **5.135** |
+| Old City | 3.207 |
+| New Colony | 2.946 |
+
+Worst-served group: **Industrial**. v1's MAE on all of `later.csv` is 4.19 kWh,
+against 1.42 on its training data.
+
+**3–4. Retrain and promotion rule**
+
+`later.csv` is sorted by date. v2 (the same Ridge, alpha 1.0) is trained on
+cleaned `train.csv` plus the first 70% (210 rows, 1 Jul – 14 Aug), and both
+models are scored on the last 30% (90 rows, 14–31 Aug).
+
+| Model | MAE on last 30% (kWh) |
+| --- | ---: |
+| v1 (`@champion`, version 1) | 4.336 |
+| v2 (version 2) | 3.863 |
+
+v2 is 10.9% better. The client's rule needs at least 15% (v2 ≤ 0.85 × v1 =
+3.685), so the decision is **keep**: v2 is logged with `data_sha256` and
+registered as **version 2**, and `@champion` stays on version 1.
+
+**5. Final prediction**
+
+`predict.py` runs the champion on all 250 rows of `holdout_features.csv` and
+writes `predictions/holdout_predictions.csv` with exactly `record_id,prediction`.
+Predictions are floored at 0 kWh: energy cannot be negative (`later.csv`'s lowest
+target is 0), and the linear model dips below 0 for two very old, cloudy panels.
 
 ## Contributing
 
